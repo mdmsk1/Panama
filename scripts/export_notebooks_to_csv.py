@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Export saved Jupyter notebook cells and textual outputs to a single CSV.
 
+The UTF-8 CSV is designed for direct import into R (for example, with
+read.csv("exports/notebook_cells.csv", fileEncoding = "UTF-8", stringsAsFactors = FALSE)).
 This archives code/markdown source and outputs already saved in the upstream
 notebooks. It does not execute notebooks or export Earth Engine raster/vector
 assets.
@@ -97,7 +99,7 @@ def main() -> int:
                     })
 
         OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-        with OUTPUT.open("w", encoding="utf-8-sig", newline="") as csv_file:
+        with OUTPUT.open("w", encoding="utf-8", newline="") as csv_file:
             writer = csv.DictWriter(
                 csv_file,
                 fieldnames=[
@@ -109,6 +111,7 @@ def main() -> int:
             writer.writeheader()
             writer.writerows(rows)
         print(f"Wrote {len(rows)} notebook cells from {len(notebooks)} notebooks to {OUTPUT}")
+        print("Import in R with: read.csv('exports/notebook_cells.csv', fileEncoding='UTF-8', stringsAsFactors=FALSE)")
         print("Saved textual outputs are included; binary images and Earth Engine assets are not.")
         return 0
     except Exception as exc:
