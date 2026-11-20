@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Export saved Jupyter notebook cells and textual outputs to a single CSV.
+"""Export the public source repository and its saved notebook cells.
 
-The UTF-8 CSV is designed for direct import into R (for example, with
-read.csv("exports/notebook_cells.csv", fileEncoding = "UTF-8", stringsAsFactors = FALSE)).
-This archives code/markdown source and outputs already saved in the upstream
-notebooks. It does not execute notebooks or export Earth Engine raster/vector
-assets.
+The repository archive is copied to exports/sam_deforestation_repository,
+including notebooks and tracked data files such as RDS files. A separate UTF-8
+CSV contains notebook cell source and saved textual outputs for convenient
+analysis in R. This does not execute notebooks or download Google Earth Engine
+assets; those require Earth Engine authentication and access to the source
+project.
 """
 
 from __future__ import annotations
@@ -16,12 +17,13 @@ import json
 import sys
 import urllib.request
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 REPOSITORY = "samanthamckay183/Sam-Deforestation-Repository"
 BRANCH = "main"
-OUTPUT = Path("exports/notebook_cells.csv")
+OUTPUT_DIR = Path("exports/sam_deforestation_repository")
+CSV_OUTPUT = Path("exports/notebook_cells.csv")
 
 
 def as_text(value: Any) -> str:
@@ -68,10 +70,22 @@ def download_archive() -> bytes:
         return response.read()
 
 
+def safe_repository_path(archive_path: str) -> Path | None:
+    """Remove GitHub's archive root and reject unsafe archive member paths."""
+    member = PurePosixPath(archive_path)
+    if len(member.parts) < 2 or member.is_absolute() or ".." in member.parts:
+        return None
+    relative = Path(*member.parts[1:])
+    if relative.is_absolute() or ".." in relative.parts:
+        return None
+    return relative
+
+
 def main() -> int:
     try:
         archive = download_archive()
         rows: list[dict[str, Any]] = []
+        exported_files = 0
         with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
             notebooks = sorted(
                 name for name in bundle.namelist()
@@ -79,6 +93,18 @@ def main() -> int:
             )
             if not notebooks:
                 raise RuntimeError("No .ipynb files were found in the downloaded repository archive.")
+
+            # Copy all tracked source-repository files, not just notebook cells.
+            for archive_path in bundle.namelist():
+                relative_path = safe_repository_path(archive_path)
+                if relative_path is None:
+                    continue
+                if archive_path.endswith("/"):
+                    continue
+                destination = OUTPUT_DIR / relative_path
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(bundle.read(archive_path))
+                exported_files += 1
 
             for archive_path in notebooks:
                 notebook_path = archive_path.split("/", 1)[1]
@@ -98,8 +124,8 @@ def main() -> int:
                         ),
                     })
 
-        OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-        with OUTPUT.open("w", encoding="utf-8", newline="") as csv_file:
+        CSV_OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+        with CSV_OUTPUT.open("w", encoding="utf-8", newline="") as csv_file:
             writer = csv.DictWriter(
                 csv_file,
                 fieldnames=[
@@ -110,9 +136,10 @@ def main() -> int:
             )
             writer.writeheader()
             writer.writerows(rows)
-        print(f"Wrote {len(rows)} notebook cells from {len(notebooks)} notebooks to {OUTPUT}")
-        print("Import in R with: read.csv('exports/notebook_cells.csv', fileEncoding='UTF-8', stringsAsFactors=FALSE)")
-        print("Saved textual outputs are included; binary images and Earth Engine assets are not.")
+        print(f"Copied {exported_files} repository files to {OUTPUT_DIR}")
+        print(f"Wrote {len(rows)} notebook cells from {len(notebooks)} notebooks to {CSV_OUTPUT}")
+        print("Import the CSV in R with: read.csv('exports/notebook_cells.csv', fileEncoding='UTF-8', stringsAsFactors=FALSE)")
+        print("Google Earth Engine assets are not in the GitHub archive and require separate authenticated exports.")
         return 0
     except Exception as exc:
         print(f"Export failed: {exc}", file=sys.stderr)
